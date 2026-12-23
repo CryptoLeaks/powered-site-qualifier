@@ -1,0 +1,7 @@
+{
+  "protocol": "nsdeploy-agent-mcp/v1",
+  "network": "site_diligence",
+  "front_man": "site_diligence_assistant",
+  "available": false,
+  "reason": "Public deterministic API and browser site actions; no hosted MCP facade."
+}

@@ -112,3 +112,71 @@ The public source repository is live at <https://github.com/CryptoLeaks/powered-
 ## License
 
 MIT; see [`LICENSE`](LICENSE). Third-party dependencies retain their respective licenses.
+
+## Version 0.2: evidence-first infrastructure diligence (December 2026)
+
+Weighted economic/infrastructure scores are separated from operational readiness.
+The upgrade adds power-deliverability gates, independent mining and AI classifications,
+a transparent factor breakdown, dated user-reported evidence, conflicts/staleness,
+required-load checks, price normalization and tariff scope. A high score cannot
+make unavailable power READY. The browser includes a deliberately fictional
+future-power counterexample as well as an operational example. No current site
+availability, cost, permit, evidence or investment claim is independently verified.
+
+Run HTTP/API and synthetic regressions using Python 3.11+:
+
+```bash
+python -m venv .venv
+. .venv/bin/activate
+pip install -r requirements-dev.txt
+python -m unittest discover -s tests -v
+```
+
+## Open agentic site workbench
+
+A separate, backwards-compatible browser workbench is served at `/agentic/`.
+It publishes a Neuro SAN data-only network, manifest, link policy, reference
+runtime, and typed website tools. The assistant uses a visitor-configured
+OpenAI-compatible provider and its own consent controls. The free case buttons
+require no model credential and use the same actual deterministic API as the
+existing root form. The public bridge shares **fictional examples only** and no
+visitor inputs or private context. It does not initiate external research,
+messages, reservations, wallet operations, or purchases.
+
+The official Apache-2.0 reference runtime is bundled unmodified in a SHA-256
+checked archive at `vendor/agentic-runtime-6d14439.tar.gz`. It comes from:
+https://github.com/cognizant-ai-labs/agentic-web/tree/6d14439f0e3c311e83b48ed84ba0fb6fae1d0fb4/skills/agentify-website/runtime.
+Extract using `python scripts/unpack_agentic_runtime.py`; the Docker build
+does this automatically. Upstream runtime licensing, attribution and notices
+remain inside the archive. The authored site, network and bridge are MIT.
+
+Run local browser/tool tests with `pip install playwright==1.58.0`,
+`python -m playwright install chromium`, then `python tests/browser_smoke.py`.
+The script launches a loopback Uvicorn server, drives the original and agentic
+browser UIs through real API calls and runs the Node reference runner suite with
+a scripted model (no external inference). The latter validates tool plumbing,
+not live inference quality. Public HTTPS and real-model conformance must be
+verified following deployment.
+
+## Future AGI local evidence-review benchmark
+
+The separate `evals/` workflow evaluates 13 manually specified, fictional
+infrastructure claims, including insufficient MW, future or unavailable power,
+misleading interconnection agreement, unknown fiber/cooling and conflicting
+dated evidence. The report generator runs the reviewed baseline pinned to
+`41d099a75d1fca4962b5a5bab731e958125066d7` and the new assessment/review
+pipeline on the same cases and fixed date; it produces a structured audit
+trace and checks readiness consistency. The official Future AGI local
+TypeScript SDK `@future-agi/agent-learning-kit@0.4.1` runs a real offline
+classification marker metric against independently listed expected outputs.
+
+```bash
+cd evals
+npm ci --ignore-scripts
+npm run evaluate
+```
+
+The committed `evals/evaluation-result.json` records the actual local run.
+These synthetic checks are regressions, not representative external validation
+or proof of engineering accuracy; no hosted tracing, LLM judge, customer data,
+payment or new paid API credentials were used.

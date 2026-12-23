@@ -9,6 +9,9 @@ COPY requirements.lock.txt .
 RUN pip install --no-cache-dir -r requirements.lock.txt
 COPY app ./app
 COPY examples ./examples
+COPY vendor ./vendor
+COPY scripts/unpack_agentic_runtime.py ./scripts/unpack_agentic_runtime.py
+RUN python scripts/unpack_agentic_runtime.py
 
 USER 10001:10001
 EXPOSE 8787

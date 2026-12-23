@@ -1,0 +1,1 @@
+{"name":"cryptoleaks-site-diligence-evals","private":true,"type":"module","scripts":{"evaluate":"node futureagi_eval.mjs"},"dependencies":{"@future-agi/agent-learning-kit":"0.4.1"}}

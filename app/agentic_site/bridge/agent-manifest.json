@@ -1,0 +1,11 @@
+{
+  "networks": [
+    {
+      "name": "site_diligence"
+    }
+  ],
+  "actions": {
+    "version": 1,
+    "module": "./bridge-actions.js"
+  }
+}

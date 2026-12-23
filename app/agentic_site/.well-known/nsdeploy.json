@@ -1,0 +1,18 @@
+{
+  "protocol": "nsdeploy-link/v1",
+  "exports": [
+    {
+      "network": "site_diligence",
+      "front_man": "site_diligence_assistant",
+      "aliases": [
+        "site_diligence",
+        "site_diligence_assistant"
+      ],
+      "url": "site_diligence"
+    }
+  ],
+  "imports": [],
+  "link_updates": {
+    "mode": "browser-local"
+  }
+}

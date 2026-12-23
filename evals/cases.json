@@ -1,0 +1,15 @@
+[
+  {"id":"operational","expected":"READY","overrides":{}},
+  {"id":"explicit-no-power","expected":"NEEDS DEVELOPMENT","overrides":{"power_ready":false}},
+  {"id":"missing-power","expected":"NEAR READY","overrides":{"power_ready":null}},
+  {"id":"zero-current-high-expansion","expected":"NEEDS DEVELOPMENT","overrides":{"available_mw":0,"expansion_capacity":200}},
+  {"id":"insufficient-current","expected":"NEEDS DEVELOPMENT","overrides":{"available_mw":10,"required_mw":30,"expansion_capacity":50}},
+  {"id":"signed-agreement-not-operational","expected":"NEEDS DEVELOPMENT","overrides":{"utility_status":"executed interconnection agreement"}},
+  {"id":"future-rfs","expected":"NEEDS DEVELOPMENT","overrides":{"energization_rfs_date":"2027-07-01"}},
+  {"id":"invalid-rfs","expected":"NEAR READY","overrides":{"energization_rfs_date":"sometime soon"}},
+  {"id":"conflicting-dated-reference","expected":"NEAR READY","overrides":{"evidence":[{"field":"available_mw","reference":"Fictional utility letter","observed_on":"2026-12-20","claimed_value":10}]}},
+  {"id":"negative-ai-fiber-and-unknown-water","expected":"NEEDS DEVELOPMENT","overrides":{"fiber":"unavailable","water":null}},
+  {"id":"mining-only-ai-fiber-not-relevant","expected":"READY","overrides":{"intended_use":"Bitcoin mining","fiber":"unavailable","water":null}},
+  {"id":"unavailable-gas-supply","expected":"NEEDS DEVELOPMENT","overrides":{"grid_or_gas":"gas-to-power","gas":"unavailable"}},
+  {"id":"unrecognized-permit","expected":"NEAR READY","overrides":{"permitting_status":"unknown"}}
+]
