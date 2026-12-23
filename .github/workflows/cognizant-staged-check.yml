@@ -1,0 +1,55 @@
+name: One-off official Cognizant staged check
+on:
+  push:
+    branches: ['qa/cognizant-stage1-check-20261223']
+    paths: ['.github/workflows/cognizant-staged-check.yml']
+permissions:
+  contents: read
+jobs:
+  stage-check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 8
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+      - name: Restore reviewed release assets and dependencies
+        run: |
+          git diff --exit-code 32a02353f46bdc3212addc98a8dfe6b8dc7af830 -- app scripts vendor requirements.txt
+          python -m pip install -r requirements.txt
+          python scripts/unpack_agentic_runtime.py
+      - name: Retrieve pinned public organizer checker
+        run: |
+          git clone --no-checkout https://github.com/cognizant-ai-labs/agentic-web.git /tmp/organizer-check
+          git -C /tmp/organizer-check checkout --detach 6d14439f0e3c311e83b48ed84ba0fb6fae1d0fb4
+          test "$(git -C /tmp/organizer-check rev-parse HEAD)" = 6d14439f0e3c311e83b48ed84ba0fb6fae1d0fb4
+          node --version
+          google-chrome --version
+      - name: Run official checker against local fictional-only API
+        run: |
+          mkdir -p check-output
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 18787 >/tmp/qualifier-stage.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for n in $(seq 1 100); do curl -fsS http://127.0.0.1:18787/health && break; sleep 0.1; done
+          curl -fsS http://127.0.0.1:18787/health
+          set +e
+          node /tmp/organizer-check/conformance/check_site.mjs http://127.0.0.1:18787/agentic/ --local-site --scripted-only --chrome "$(command -v google-chrome)" --json >check-output/report.json
+          result=$?
+          set -e
+          cat check-output/report.json
+          echo "Organizer exit: $result (scripted only; no live model or peer tested)"
+          exit "$result"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: staged-conformance-scripted-only
+          path: check-output/report.json
+          retention-days: 3
