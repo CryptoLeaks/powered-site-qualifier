@@ -112,3 +112,22 @@ The public source repository is live at <https://github.com/CryptoLeaks/powered-
 ## License
 
 MIT; see [`LICENSE`](LICENSE). Third-party dependencies retain their respective licenses.
+
+## Version 0.2: evidence-first infrastructure diligence (December 2026)
+
+Weighted economic/infrastructure scores are separated from operational readiness.
+The upgrade adds power-deliverability gates, independent mining and AI classifications,
+a transparent factor breakdown, dated user-reported evidence, conflicts/staleness,
+required-load checks, price normalization and tariff scope. A high score cannot
+make unavailable power READY. The browser includes a deliberately fictional
+future-power counterexample as well as an operational example. No current site
+availability, cost, permit, evidence or investment claim is independently verified.
+
+Run HTTP/API and synthetic regressions using Python 3.11+:
+
+```bash
+python -m venv .venv
+. .venv/bin/activate
+pip install -r requirements-dev.txt
+python -m unittest discover -s tests -v
+```

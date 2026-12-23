@@ -1,11 +1,14 @@
 from __future__ import annotations
 
 import os
-from typing import Any
+from datetime import date
+from typing import Any, Literal
+
+from math import isclose
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .scoring import qualify
 from .x402 import decode_payment_payload, encode_payment_required, payment_required_response, verify_and_settle
@@ -14,17 +17,32 @@ SLUG = "tamer-powered-site-qualifier"
 COMMIT = os.getenv("XAGENT_REVIEW_COMMIT", "local-development")
 
 
+EvidenceField = Literal["power_ready", "available_mw", "utility_status", "grid_or_gas", "power_price", "land_size",
+                        "lease_sale_jv", "fiber", "water", "gas", "permitting_status", "expansion_capacity", "energization_rfs_date"]
+
+
+class EvidenceReference(BaseModel):
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, allow_inf_nan=False)
+    field: EvidenceField
+    reference: str = Field(min_length=1, max_length=240, description="Non-confidential source identifier; not fetched or verified")
+    observed_on: date
+    claimed_value: bool | int | float | str | None = None
+
+
 class SiteQualificationRequest(BaseModel):
-    model_config = ConfigDict(extra="forbid")
+    model_config = ConfigDict(extra="forbid", str_strip_whitespace=True, allow_inf_nan=False)
 
     country_state: str | None = None
-    available_mw: float | None = Field(default=None, ge=0)
+    available_mw: float | None = Field(default=None, ge=0, description="Net presently deliverable MW; never future expansion")
+    required_mw: float | None = Field(default=None, gt=0, description="Optional target customer load (MW)")
     power_ready_now: bool | None = None
     energization_rfs_date: str | None = None
     voltage: str | None = None
     utility_interconnection_status: str | None = None
     grid_or_gas_to_power: str | None = None
     power_price_usd_kwh: float | None = Field(default=None, ge=0)
+    power_price_usd_mwh: float | None = Field(default=None, ge=0, description="Same price in USD/MWh, if provided instead")
+    price_scope: Literal["unknown", "all_in", "power_only"] = "unknown"
     land_size_acres: float | None = Field(default=None, ge=0)
     lease_sale_jv: str | None = None
     fiber_availability: str | None = None
@@ -32,10 +50,21 @@ class SiteQualificationRequest(BaseModel):
     gas_availability: str | None = None
     permitting_status: str | None = None
     expansion_capacity_mw: float | None = Field(default=None, ge=0)
-    intended_use: str = "both"
+    intended_use: Literal["Bitcoin mining", "AI data center", "both"] = "both"
+    as_of: date | None = Field(default=None, description="Assessment date (UTC), for reproducible evaluations")
+    evidence: list[EvidenceReference] = Field(default_factory=list, max_length=48)
+
+    @model_validator(mode="after")
+    def normalize_price(self):
+        if self.power_price_usd_mwh is not None:
+            equivalent = self.power_price_usd_mwh / 1000
+            if self.power_price_usd_kwh is not None and not isclose(equivalent, self.power_price_usd_kwh, rel_tol=1e-9, abs_tol=1e-12):
+                raise ValueError("USD/kWh and USD/MWh describe conflicting electricity prices")
+            self.power_price_usd_kwh = equivalent
+        return self
 
 
-app = FastAPI(title="Powered-Site Qualifier API", version="0.1.0", description="Deterministic powered-site qualification for Bitcoin mining and AI/data-center infrastructure.")
+app = FastAPI(title="Powered-Site Qualifier API", version="0.2.0", description="Deterministic powered-site qualification for Bitcoin mining and AI/data-center infrastructure.")
 
 
 LANDING_PAGE = """<!doctype html>
@@ -116,11 +145,13 @@ LANDING_PAGE = """<!doctype html>
     <section id="tool" class="card"><h2>Powered Site Qualification</h2><p class="help">Use the fictional example for a fast demo, or enter your own non-confidential site information.</p><form id="qualify-form"><div class="form-grid">
       <label>Country / State<input id="country_state" type="text" placeholder="e.g. Oklahoma, USA"></label>
       <label>Intended use<select id="intended_use"><option value="Bitcoin mining">Bitcoin Mining</option><option value="AI data center">AI / Data Center</option><option value="both" selected>Both</option></select></label>
-      <label>Available power (MW)<input id="available_mw" type="number" min="0" step="any" placeholder="20"></label>
+      <label>Net available power now (MW)<input id="available_mw" type="number" min="0" step="any" placeholder="20"></label>
+      <label>Required load (MW; optional)<input id="required_mw" type="number" min="0.001" step="any" placeholder="10"></label>
       <label>Power ready now<select id="power_ready_now"><option value="">Unknown</option><option value="true">Yes</option><option value="false">No</option></select></label>
       <label>RFS / energization date<input id="energization_rfs_date" type="date"></label>
       <label>Power source<select id="grid_or_gas_to_power"><option value="">Unknown</option><option value="grid">Grid</option><option value="gas-to-power">Gas-to-power</option><option value="hydro">Hydro</option><option value="other">Other</option></select></label>
       <label>Power price ($/kWh)<input id="power_price_usd_kwh" type="number" min="0" step="0.001" placeholder="0.055"></label>
+      <label>Price scope<select id="price_scope"><option value="unknown">Unknown / exclusions not checked</option><option value="all_in">Reported all-in</option><option value="power_only">Power only</option></select></label>
       <label>Voltage<input id="voltage" type="text" placeholder="e.g. 138 kV"></label>
       <label>Utility / interconnection status<input id="utility_interconnection_status" type="text" placeholder="e.g. interconnected"></label>
       <label>Land available (acres)<input id="land_size_acres" type="number" min="0" step="any" placeholder="120"></label>
@@ -130,10 +161,14 @@ LANDING_PAGE = """<!doctype html>
       <label>Gas available<select id="gas_availability"><option value="">Unknown</option><option value="available">Yes</option><option value="unavailable">No</option></select></label>
       <label>Permitting status<input id="permitting_status" type="text" placeholder="e.g. approved"></label>
       <label>Expansion capacity (MW)<input id="expansion_capacity_mw" type="number" min="0" step="any" placeholder="35"></label>
+      <label>Assessment date (UTC)<input id="as_of" type="date"><span class="help">Leave blank for today; use a fixed date to reproduce a result.</span></label>
+      <label style="grid-column: 1 / -1">Optional dated evidence reference (for reported MW)<input id="evidence_reference" type="text" maxlength="240" placeholder="Non-confidential document/public reference only"><span class="help">Reference label only; never upload contracts or confidential data. The reference is not checked remotely.</span></label>
+      <label>Evidence observed on<input id="evidence_date" type="date"></label>
+      <label>MW stated in evidence<input id="evidence_mw" type="number" min="0" step="any" placeholder="Optional; detects conflict"></label>
       <label style="grid-column: 1 / -1">Notes / additional information<textarea id="notes" placeholder="Optional context for your own workflow"></textarea><span class="help">Informational only — notes do not affect scoring and are not sent to the API.</span></label>
-    </div><div class="actions"><button id="run-button" type="submit">Run Qualification</button><button id="example-button" class="secondary" type="button">Load Example Site</button></div><p id="form-status" class="status" role="status" aria-live="polite"></p></form></section>
+    </div><div class="actions"><button id="run-button" type="submit">Run Qualification</button><button id="example-button" class="secondary" type="button">Load Example Site</button><button id="future-button" class="secondary" type="button">Load Future-Power Scenario</button></div><p id="form-status" class="status" role="status" aria-live="polite"></p></form></section>
 
-    <section id="results" class="card results" hidden aria-live="polite"><div class="result-top"><div><h2>Qualification Result</h2><div id="classification" class="classification"></div></div><div id="result-intended" class="muted"></div></div><div class="scores"><div class="score-card"><h3>Bitcoin Mining Readiness</h3><div><span id="bitcoin-score" class="score-number">—</span> / 100</div><div class="bar"><i id="bitcoin-bar" style="width: 0%"></i></div></div><div class="score-card"><h3>AI / Data Center Readiness</h3><div><span id="ai-score" class="score-number">—</span> / 100</div><div class="bar"><i id="ai-bar" style="width: 0%"></i></div></div></div><div class="result-lists"><section><h3>Positives</h3><ul id="positives"></ul></section><section><h3>Blockers</h3><ul id="blockers"></ul></section><section><h3>Missing information</h3><ul id="missing"></ul></section><section><h3>Next questions</h3><ul id="questions"></ul></section><section id="warnings-section" hidden><h3>Warnings</h3><ul id="warnings"></ul></section></div></section>
+    <section id="results" class="card results" hidden aria-live="polite"><div class="result-top"><div><h2>Qualification Result</h2><div id="classification" class="classification"></div></div><div id="result-intended" class="muted"></div></div><div class="scores"><div class="score-card"><h3>Bitcoin Mining Readiness</h3><div><span id="bitcoin-score" class="score-number">—</span> / 100</div><p id="bitcoin-classification" class="muted"></p><div class="bar"><i id="bitcoin-bar" style="width: 0%"></i></div></div><div class="score-card"><h3>AI / Data Center Readiness</h3><div><span id="ai-score" class="score-number">—</span> / 100</div><p id="ai-classification" class="muted"></p><div class="bar"><i id="ai-bar" style="width: 0%"></i></div></div></div><div class="result-lists"><section><h3>Mining readiness gates</h3><ul id="bitcoin-gates"></ul></section><section><h3>AI/data center readiness gates</h3><ul id="ai-gates"></ul></section><section><h3>Evidence coverage (self-reported)</h3><ul id="evidence-coverage"></ul></section><section><h3>Positives</h3><ul id="positives"></ul></section><section><h3>Blockers</h3><ul id="blockers"></ul></section><section><h3>Missing information</h3><ul id="missing"></ul></section><section><h3>Next questions</h3><ul id="questions"></ul></section><section id="warnings-section" hidden><h3>Warnings</h3><ul id="warnings"></ul></section></div></section>
 
     <section id="how-it-works" class="grid" style="margin-top: 1rem"><article class="card"><h2>How It Works</h2><div class="flow"><span>Site Data</span><b class="arrow">↓</b><span>Readiness Analysis</span><b class="arrow">↓</b><span>Bitcoin / AI Scores</span><b class="arrow">↓</b><span>Qualification Result</span></div></article><article id="api" class="card"><h2>API</h2><div class="endpoint"><span class="method">GET</span><code>/health</code></div><div class="endpoint"><span class="method">GET</span><code>/.well-known/xagent-verification.json</code></div><div class="endpoint"><span class="method">POST</span><code>/v1/qualify</code></div><div class="endpoint"><span class="method">POST</span><code>/v1/paid/qualify</code></div></article></section>
 
@@ -149,19 +184,25 @@ LANDING_PAGE = """<!doctype html>
       const value = (id) => $(id).value.trim();
       const nullable = (id) => value(id) || null;
       const numberOrNull = (id) => value(id) === '' ? null : Number(value(id));
-      const example = { country_state: 'Oklahoma, USA', intended_use: 'both', available_mw: 20, power_ready_now: true, energization_rfs_date: '2026-10-15', grid_or_gas_to_power: 'grid', power_price_usd_kwh: 0.055, voltage: '138 kV', utility_interconnection_status: 'interconnected', land_size_acres: 120, lease_sale_jv: 'lease', fiber_availability: 'available', water_availability: 'available', gas_availability: null, permitting_status: 'approved', expansion_capacity_mw: 35 };
-      function payload() { return { country_state: nullable('country_state'), intended_use: value('intended_use'), available_mw: numberOrNull('available_mw'), power_ready_now: value('power_ready_now') === '' ? null : value('power_ready_now') === 'true', energization_rfs_date: nullable('energization_rfs_date'), voltage: nullable('voltage'), utility_interconnection_status: nullable('utility_interconnection_status'), grid_or_gas_to_power: nullable('grid_or_gas_to_power'), power_price_usd_kwh: numberOrNull('power_price_usd_kwh'), land_size_acres: numberOrNull('land_size_acres'), lease_sale_jv: nullable('lease_sale_jv'), fiber_availability: nullable('fiber_availability'), water_availability: nullable('water_availability'), gas_availability: nullable('gas_availability'), permitting_status: nullable('permitting_status'), expansion_capacity_mw: numberOrNull('expansion_capacity_mw') }; }
+      const example = { country_state: 'Oklahoma, USA', intended_use: 'both', available_mw: 20, required_mw: 10, power_ready_now: true, energization_rfs_date: '2026-10-15', grid_or_gas_to_power: 'grid', power_price_usd_kwh: 0.055, price_scope: 'unknown', voltage: '138 kV', utility_interconnection_status: 'interconnected', land_size_acres: 120, lease_sale_jv: 'lease', fiber_availability: 'available', water_availability: 'available', gas_availability: null, permitting_status: 'approved', expansion_capacity_mw: 35 };
+      function payload() { return { country_state: nullable('country_state'), intended_use: value('intended_use'), available_mw: numberOrNull('available_mw'), required_mw: numberOrNull('required_mw'), power_ready_now: value('power_ready_now') === '' ? null : value('power_ready_now') === 'true', energization_rfs_date: nullable('energization_rfs_date'), voltage: nullable('voltage'), utility_interconnection_status: nullable('utility_interconnection_status'), grid_or_gas_to_power: nullable('grid_or_gas_to_power'), power_price_usd_kwh: numberOrNull('power_price_usd_kwh'), land_size_acres: numberOrNull('land_size_acres'), lease_sale_jv: nullable('lease_sale_jv'), fiber_availability: nullable('fiber_availability'), water_availability: nullable('water_availability'), gas_availability: nullable('gas_availability'), permitting_status: nullable('permitting_status'), expansion_capacity_mw: numberOrNull('expansion_capacity_mw'), as_of: nullable('as_of'), evidence: value('evidence_reference') && value('evidence_date') ? [{field: 'available_mw', reference: value('evidence_reference'), observed_on: value('evidence_date'), claimed_value: numberOrNull('evidence_mw')}] : [] }; }
       function setField(id, val) { const el = $(id); if (el) el.value = val == null ? '' : val; }
-      function loadExample() { setField('country_state', example.country_state); setField('intended_use', example.intended_use); setField('available_mw', example.available_mw); setField('power_ready_now', String(example.power_ready_now)); setField('energization_rfs_date', example.energization_rfs_date); setField('grid_or_gas_to_power', example.grid_or_gas_to_power); setField('power_price_usd_kwh', example.power_price_usd_kwh); setField('voltage', example.voltage); setField('utility_interconnection_status', example.utility_interconnection_status); setField('land_size_acres', example.land_size_acres); setField('lease_sale_jv', example.lease_sale_jv); setField('fiber_availability', example.fiber_availability); setField('water_availability', example.water_availability); setField('gas_availability', ''); setField('permitting_status', example.permitting_status); setField('expansion_capacity_mw', example.expansion_capacity_mw); setField('notes', 'Fictional demo site for judges; no confidential deal data.'); $('form-status').textContent = 'Example site loaded. Ready to analyze.'; $('form-status').className = 'status success'; }
+      function loadExample() { setField('country_state', example.country_state); setField('intended_use', example.intended_use); setField('available_mw', example.available_mw); setField('required_mw', example.required_mw); setField('price_scope', example.price_scope); setField('as_of', '2026-12-23'); setField('evidence_reference', 'Fictional commissioning report'); setField('evidence_date', '2026-12-20'); setField('evidence_mw', 20); setField('power_ready_now', String(example.power_ready_now)); setField('energization_rfs_date', example.energization_rfs_date); setField('grid_or_gas_to_power', example.grid_or_gas_to_power); setField('power_price_usd_kwh', example.power_price_usd_kwh); setField('voltage', example.voltage); setField('utility_interconnection_status', example.utility_interconnection_status); setField('land_size_acres', example.land_size_acres); setField('lease_sale_jv', example.lease_sale_jv); setField('fiber_availability', example.fiber_availability); setField('water_availability', example.water_availability); setField('gas_availability', ''); setField('permitting_status', example.permitting_status); setField('expansion_capacity_mw', example.expansion_capacity_mw); setField('notes', 'Fictional demo site for judges; no confidential deal data.'); $('form-status').textContent = 'Example site loaded. Ready to analyze.'; $('form-status').className = 'status success'; }
+      function loadFutureSite() { loadExample(); setField('power_ready_now', 'false'); setField('utility_interconnection_status', 'executed interconnection agreement'); setField('energization_rfs_date', '2027-06-01'); setField('available_mw', 0); setField('expansion_capacity_mw', 35); setField('evidence_reference', 'Fictional agreement; future allocation'); setField('evidence_mw', 0); $('form-status').textContent = 'Future-power case loaded. A high rubric cannot override failed gates.'; }
       function list(id, items) { const el = $(id); el.replaceChildren(); (items && items.length ? items : ['None reported']).forEach((item) => { const li = document.createElement('li'); li.textContent = item; el.appendChild(li); }); }
-      function renderResult(data) { $('results').hidden = false; $('classification').textContent = data.classification || 'Unknown'; $('result-intended').textContent = 'Intended use: ' + (data.intended_use || 'both'); const bitcoin = data.bitcoin_mining_readiness?.score ?? 0; const ai = data.ai_data_center_readiness?.score ?? 0; $('bitcoin-score').textContent = bitcoin; $('ai-score').textContent = ai; $('bitcoin-bar').style.width = Math.max(0, Math.min(100, bitcoin)) + '%'; $('ai-bar').style.width = Math.max(0, Math.min(100, ai)) + '%'; list('positives', data.key_positives); list('blockers', data.major_blockers); list('missing', data.missing_information); list('questions', data.recommended_next_questions); const warnings = data.warnings || data.warning; $('warnings-section').hidden = !(warnings && warnings.length); if (warnings && warnings.length) list('warnings', Array.isArray(warnings) ? warnings : [warnings]); $('results').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
+      function renderResult(data) { $('results').hidden = false; $('classification').textContent = data.classification || 'Unknown'; $('result-intended').textContent = 'Intended use: ' + (data.intended_use || 'both'); const bitcoin = data.bitcoin_mining_readiness?.score ?? 0; const ai = data.ai_data_center_readiness?.score ?? 0; $('bitcoin-score').textContent = bitcoin; $('ai-score').textContent = ai; $('bitcoin-bar').style.width = Math.max(0, Math.min(100, bitcoin)) + '%'; $('ai-bar').style.width = Math.max(0, Math.min(100, ai)) + '%'; $('bitcoin-classification').textContent = data.bitcoin_mining_readiness?.classification || 'Unknown';
+      $('ai-classification').textContent = data.ai_data_center_readiness?.classification || 'Unknown';
+      list('bitcoin-gates', (data.bitcoin_mining_readiness?.gates || []).map(g => g.status + ' · ' + g.reason));
+      list('ai-gates', (data.ai_data_center_readiness?.gates || []).map(g => g.status + ' · ' + g.reason));
+      list('evidence-coverage', [data.bitcoin_mining_readiness, data.ai_data_center_readiness].map(t => (t?.name || 'Track') + ': ' + (t?.evidence?.known_input_weight_percent ?? 0) + '% input coverage · ' + (t?.evidence?.referenced_input_weight_percent ?? 0) + '% with dated references; no independent verification'));
+      list('positives', data.key_positives); list('blockers', data.major_blockers); list('missing', data.missing_information); list('questions', data.recommended_next_questions); const warnings = data.warnings || data.warning; $('warnings-section').hidden = !(warnings && warnings.length); if (warnings && warnings.length) list('warnings', Array.isArray(warnings) ? warnings : [warnings]); $('results').scrollIntoView({ behavior: 'smooth', block: 'start' }); }
       function parsePaymentHeader(response) { const encoded = response.headers.get('PAYMENT-REQUIRED'); if (!encoded) return null; try { return JSON.parse(atob(encoded)); } catch (_) { return null; } }
       function formatNetwork(network) { return network === 'hedera:testnet' ? 'Hedera Testnet' : (network || 'Unknown'); }
       function formatAmount(amount) { const tinybars = String(amount || ''); const hbar = Number(tinybars) / 100000000; return tinybars + ' tinybars / ' + (Number.isFinite(hbar) ? hbar.toFixed(3) : 'unknown') + ' HBAR'; }
       function renderPayment(data, response) { const requirement = data.accepts?.[0] || parsePaymentHeader(response)?.accepts?.[0]; if (!requirement) throw new Error('Payment requirement was not returned'); $('payment-network').textContent = formatNetwork(requirement.network); $('payment-protocol').textContent = 'x402 v' + (data.x402Version || '2') + ' ' + (requirement.scheme || 'exact'); $('payment-asset').textContent = (requirement.asset === '0.0.0' ? 'Native HBAR' : 'Asset ' + (requirement.asset || 'unknown')) + ' (' + (requirement.asset || 'unknown') + ')'; $('payment-amount').textContent = formatAmount(requirement.amount); $('payment-seller').textContent = requirement.payTo || 'Unknown'; $('payment-fee-payer').textContent = requirement.extra?.feePayer || 'Not supplied'; $('payment-error').textContent = data.error || 'Payment required'; $('payment-result').hidden = false; }
       async function postJSON(url, body) { const response = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) }); let data = {}; try { data = await response.json(); } catch (_) { data = { error: 'Non-JSON response' }; } return { response, data }; }
-      $('example-button').addEventListener('click', loadExample);
-      $('qualify-form').addEventListener('submit', async (event) => { event.preventDefault(); const button = $('run-button'); button.disabled = true; $('form-status').textContent = 'Analyzing site...'; $('form-status').className = 'status'; try { const { response, data } = await postJSON('/v1/qualify', payload()); if (!response.ok) throw new Error(data.detail ? JSON.stringify(data.detail) : 'HTTP ' + response.status); renderResult(data); $('form-status').textContent = 'Qualification complete'; $('form-status').className = 'status success'; } catch (error) { $('form-status').textContent = error instanceof TypeError ? 'Unable to reach API' : 'Unable to reach API: ' + error.message; $('form-status').className = 'status error'; } finally { button.disabled = false; } });
+      $('example-button').addEventListener('click', loadExample); $('future-button').addEventListener('click', loadFutureSite);
+      $('qualify-form').addEventListener('submit', async (event) => { event.preventDefault(); $('results').hidden = true; if (Boolean(value('evidence_reference')) !== Boolean(value('evidence_date'))) { $('form-status').textContent = 'Evidence reference and observation date are both required.'; $('form-status').className = 'status error'; return; } const button = $('run-button'); button.disabled = true; $('form-status').textContent = 'Analyzing site...'; $('form-status').className = 'status'; try { const { response, data } = await postJSON('/v1/qualify', payload()); if (!response.ok) throw new Error(data.detail ? JSON.stringify(data.detail) : 'HTTP ' + response.status); renderResult(data); $('form-status').textContent = 'Qualification complete'; $('form-status').className = 'status success'; } catch (error) { $('form-status').textContent = error instanceof TypeError ? 'Unable to reach API' : 'Unable to reach API: ' + error.message; $('form-status').className = 'status error'; } finally { button.disabled = false; } });
       $('paid-button').addEventListener('click', async () => { const button = $('paid-button'); button.disabled = true; $('paid-status').textContent = 'Testing unpaid route...'; $('paid-status').className = 'status'; $('payment-result').hidden = true; try { const { response, data } = await postJSON('/v1/paid/qualify', example); if (response.status !== 402) throw new Error('Expected HTTP 402, received HTTP ' + response.status); renderPayment(data, response); $('paid-status').textContent = 'Unpaid request correctly returned HTTP 402. No payment was executed.'; $('paid-status').className = 'status success'; } catch (error) { $('paid-status').textContent = error instanceof TypeError ? 'Unable to reach API' : error.message; $('paid-status').className = 'status error'; } finally { button.disabled = false; } });
       async function loadHealth() { try { const response = await fetch('/health', { cache: 'no-store' }); if (!response.ok) throw new Error('HTTP ' + response.status); const health = await response.json(); $('api-status').textContent = 'Online'; $('api-status').className = 'status success'; $('health-status').textContent = String(response.status); $('health-status').className = 'status success'; $('https-status').textContent = location.protocol === 'https:' ? 'Active' : 'Not active'; $('https-status').className = 'status ' + (location.protocol === 'https:' ? 'success' : 'error'); if (health.commit) $('api-status').title = 'Reviewed commit: ' + health.commit; } catch (_) { $('api-status').textContent = 'Offline'; $('api-status').className = 'status error'; $('health-status').textContent = 'Unavailable'; $('health-status').className = 'status error'; $('https-status').textContent = location.protocol === 'https:' ? 'Active' : 'Not active'; } }
       loadHealth();
@@ -174,13 +215,13 @@ LANDING_PAGE = """<!doctype html>
 def _site_dict(request: SiteQualificationRequest) -> dict[str, Any]:
     data = request.model_dump()
     return {
-        "power_ready": data["power_ready_now"], "available_mw": data["available_mw"],
+        "power_ready": data["power_ready_now"], "available_mw": data["available_mw"], "required_mw": data["required_mw"],
         "energization_rfs_date": data["energization_rfs_date"], "utility_status": data["utility_interconnection_status"],
         "grid_or_gas": data["grid_or_gas_to_power"], "power_price": data["power_price_usd_kwh"],
         "land_size": data["land_size_acres"], "lease_sale_jv": data["lease_sale_jv"],
-        "fiber": data["fiber_availability"], "water": data["water_availability"],
+        "fiber": data["fiber_availability"], "water": data["water_availability"], "gas": data["gas_availability"],
         "permitting_status": data["permitting_status"], "expansion_capacity": data["expansion_capacity_mw"],
-        "intended_use": data["intended_use"],
+        "intended_use": data["intended_use"], "as_of": data["as_of"], "evidence": data["evidence"], "price_scope": data["price_scope"],
     }
 
 
