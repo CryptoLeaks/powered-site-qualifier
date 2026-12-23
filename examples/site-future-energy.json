@@ -1,0 +1,19 @@
+{
+  "country_state": "Fictional Site B",
+  "available_mw": 0,
+  "required_mw": 10,
+  "power_ready_now": false,
+  "energization_rfs_date": "2027-07-01",
+  "utility_interconnection_status": "executed interconnection agreement",
+  "grid_or_gas_to_power": "grid",
+  "power_price_usd_mwh": 45,
+  "price_scope": "power_only",
+  "land_size_acres": 120,
+  "lease_sale_jv": "lease",
+  "fiber_availability": "on-site",
+  "water_availability": "secured",
+  "permitting_status": "approved",
+  "expansion_capacity_mw": 40,
+  "intended_use": "both",
+  "as_of": "2026-12-23"
+}
