@@ -5,9 +5,11 @@ from datetime import date
 from typing import Any, Literal
 
 from math import isclose
+from pathlib import Path
 
 from fastapi import FastAPI, Request
 from fastapi.responses import HTMLResponse, JSONResponse
+from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from .scoring import qualify
@@ -138,7 +140,7 @@ LANDING_PAGE = """<!doctype html>
   </style>
 </head>
 <body>
-  <nav><div><a class="brand" href="#top">Powered-Site Qualifier</a><div class="nav-links"><a href="#tool">Try Tool</a><a href="#how-it-works">How It Works</a><a href="#x402">x402 Payment</a><a href="#api">API</a><a href="https://github.com/CryptoLeaks/powered-site-qualifier">GitHub</a></div></div></nav>
+  <nav><div><a class="brand" href="#top">Powered-Site Qualifier</a><div class="nav-links"><a href="#tool">Try Tool</a><a href="/agentic/">Site Diligence Agent</a><a href="#how-it-works">How It Works</a><a href="#x402">x402 Payment</a><a href="#api">API</a><a href="https://github.com/CryptoLeaks/powered-site-qualifier">GitHub</a></div></div></nav>
   <main id="top">
     <section class="hero"><div class="eyebrow">Live infrastructure qualification API</div><h1>Powered-Site Qualifier</h1><p class="subtitle">AI-ready qualification for Bitcoin mining and data-center powered sites.</p><p class="description">Enter powered-site facts and run a real deterministic qualification against the live API. Unknowns stay visible instead of being guessed.</p><div class="actions"><a class="button" href="#tool">Try the tool</a><a class="button secondary" href="/health">Health Check</a></div><div class="grid" style="margin-top: 1.5rem" aria-label="Live service status"><div class="card"><h3>API</h3><div id="api-status" class="status">Checking...</div></div><div class="card"><h3>HTTPS</h3><div id="https-status" class="status">Checking...</div></div><div class="card"><h3>Health</h3><div id="health-status" class="status">Checking...</div></div><div class="card"><h3>x402</h3><div id="x402-status" class="status">Hedera Testnet</div></div><div class="card"><h3>Source</h3><div class="status success">Public</div></div></div></section>
 
@@ -287,3 +289,17 @@ def paid_qualify(raw_request: Request, request: SiteQualificationRequest) -> Any
         content=result,
         headers={"PAYMENT-RESPONSE": encode_payment_required(result["x402_payment"])},
     )
+
+# Only public agentic publication assets receive CORS. The calculator API and
+# payment configuration are unchanged; the bridge makes synthetic public reads only.
+@app.middleware("http")
+async def public_agent_assets(request: Request, call_next):
+    response = await call_next(request)
+    if request.url.path.startswith("/agentic/"):
+        response.headers["Access-Control-Allow-Origin"] = "*"
+        response.headers["X-Content-Type-Options"] = "nosniff"
+        response.headers["Referrer-Policy"] = "no-referrer"
+    return response
+
+
+app.mount("/agentic", StaticFiles(directory=Path(__file__).resolve().parent / "agentic_site", html=True), name="agentic")

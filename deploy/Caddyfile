@@ -8,11 +8,15 @@
     header {
         -Server
         X-Content-Type-Options "nosniff"
-        X-Frame-Options "DENY"
         Referrer-Policy "no-referrer"
         Permissions-Policy "camera=(), microphone=(), geolocation=()"
         Strict-Transport-Security "max-age=31536000; includeSubDomains"
     }
+
+    # Agent-network bridge exposes only public fictional examples; allow the
+    # exact bridge frame. Other routes retain existing anti-framing policy.
+    @notPublicAgentBridge not path /agentic/bridge/action-bridge.html
+    header @notPublicAgentBridge X-Frame-Options "DENY"
 
     log {
         output file /var/log/caddy/access.json {

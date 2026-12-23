@@ -19,3 +19,8 @@ logs/
 *payment-payload*
 evidence/raw/
 agent/node_modules/
+app/agentic_site/runtime/
+
+evals/node_modules/
+
+evals/node_modules

@@ -1,0 +1,116 @@
+{
+  "sdk": "@future-agi/agent-learning-kit@0.4.1",
+  "metric": "LocalEvaluator.contains",
+  "synthetic": true,
+  "as_of": "2026-12-23",
+  "baseline_commit": "41d099a75d1fca4962b5a5bab731e958125066d7",
+  "before_passes": 2,
+  "after_passes": 13,
+  "total": 13,
+  "rows": [
+    {
+      "id": "operational",
+      "expected": "READY",
+      "baseline": "READY",
+      "current": "READY",
+      "baseline_metric": 1,
+      "current_metric": 1
+    },
+    {
+      "id": "explicit-no-power",
+      "expected": "NEEDS DEVELOPMENT",
+      "baseline": "READY",
+      "current": "NEEDS DEVELOPMENT",
+      "baseline_metric": 0,
+      "current_metric": 1
+    },
+    {
+      "id": "missing-power",
+      "expected": "NEAR READY",
+      "baseline": "READY",
+      "current": "NEAR READY",
+      "baseline_metric": 0,
+      "current_metric": 1
+    },
+    {
+      "id": "zero-current-high-expansion",
+      "expected": "NEEDS DEVELOPMENT",
+      "baseline": "READY",
+      "current": "NEEDS DEVELOPMENT",
+      "baseline_metric": 0,
+      "current_metric": 1
+    },
+    {
+      "id": "insufficient-current",
+      "expected": "NEEDS DEVELOPMENT",
+      "baseline": "READY",
+      "current": "NEEDS DEVELOPMENT",
+      "baseline_metric": 0,
+      "current_metric": 1
+    },
+    {
+      "id": "signed-agreement-not-operational",
+      "expected": "NEEDS DEVELOPMENT",
+      "baseline": "READY",
+      "current": "NEEDS DEVELOPMENT",
+      "baseline_metric": 0,
+      "current_metric": 1
+    },
+    {
+      "id": "future-rfs",
+      "expected": "NEEDS DEVELOPMENT",
+      "baseline": "READY",
+      "current": "NEEDS DEVELOPMENT",
+      "baseline_metric": 0,
+      "current_metric": 1
+    },
+    {
+      "id": "invalid-rfs",
+      "expected": "NEAR READY",
+      "baseline": "READY",
+      "current": "NEAR READY",
+      "baseline_metric": 0,
+      "current_metric": 1
+    },
+    {
+      "id": "conflicting-dated-reference",
+      "expected": "NEAR READY",
+      "baseline": "READY",
+      "current": "NEAR READY",
+      "baseline_metric": 0,
+      "current_metric": 1
+    },
+    {
+      "id": "negative-ai-fiber-and-unknown-water",
+      "expected": "NEEDS DEVELOPMENT",
+      "baseline": "NEAR READY",
+      "current": "NEEDS DEVELOPMENT",
+      "baseline_metric": 0,
+      "current_metric": 1
+    },
+    {
+      "id": "mining-only-ai-fiber-not-relevant",
+      "expected": "READY",
+      "baseline": "READY",
+      "current": "READY",
+      "baseline_metric": 1,
+      "current_metric": 1
+    },
+    {
+      "id": "unavailable-gas-supply",
+      "expected": "NEEDS DEVELOPMENT",
+      "baseline": "READY",
+      "current": "NEEDS DEVELOPMENT",
+      "baseline_metric": 0,
+      "current_metric": 1
+    },
+    {
+      "id": "unrecognized-permit",
+      "expected": "NEAR READY",
+      "baseline": "READY",
+      "current": "NEAR READY",
+      "baseline_metric": 0,
+      "current_metric": 1
+    }
+  ]
+}
