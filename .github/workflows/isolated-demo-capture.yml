@@ -21,15 +21,11 @@ jobs:
           export CHROME_BIN="$(command -v google-chrome)"
           test -x "$CHROME_BIN"
           python scripts/capture_public_demo.py
-          mkdir -p demo-final
-          ffmpeg -hide_banner -loglevel error -y -i "$(find demo-capture -maxdepth 1 -name '*.webm' -print -quit)" -c:v libx264 -crf 20 -pix_fmt yuv420p -movflags +faststart demo-final/Qualifier-live-silent-demo.mp4
-          ffprobe -v error -show_entries format=duration -of default=noprint_wrappers=1 demo-final/Qualifier-live-silent-demo.mp4
-          cp demo-capture/*.png demo-capture/timings.json demo-final/
+          test -s "$(find demo-capture -maxdepth 1 -name '*.webm' -print -quit)"
+          ls -lh demo-capture/
       - uses: actions/upload-artifact@v4
         if: always()
         with:
           name: qualifier-real-demo
-          path: |
-            demo-final/
-            demo-capture/timings.json
+          path: demo-capture/
           retention-days: 7
