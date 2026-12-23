@@ -6,7 +6,7 @@ permissions:
   contents: read
 jobs:
   regression:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     timeout-minutes: 12
     steps:
       - uses: actions/checkout@v4
@@ -21,9 +21,20 @@ jobs:
       - run: python -m pip install -r requirements-dev.txt playwright==1.58.0
       - run: python scripts/unpack_agentic_runtime.py
       - run: python -m unittest discover -s tests -v
-      - run: python -m playwright install --with-deps chromium
-      - run: python tests/browser_smoke.py
       - run: npm ci --ignore-scripts --no-audit --no-fund
         working-directory: evals
       - run: npm run evaluate
         working-directory: evals
+      - name: Reference runtime over local API
+        run: |
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 8798 >/tmp/qualifier-ci-api.log 2>&1 &
+          pid=$!
+          trap 'kill "$pid" 2>/dev/null || true' EXIT
+          for n in $(seq 1 50); do
+            if curl --fail --silent http://127.0.0.1:8798/health >/dev/null; then break; fi
+            sleep 0.1
+          done
+          curl --fail --silent http://127.0.0.1:8798/health
+          node --test tests/agentic_actions.test.mjs
+      - run: python -m playwright install --with-deps chromium
+      - run: python tests/browser_smoke.py
