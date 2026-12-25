@@ -100,8 +100,13 @@ jobs:
               page.locator("#ns-key").fill("ollama")
               page.locator("#ns-router").fill(PROVIDER+"/v1")
               page.locator("#ns-model").fill(model)
-              page.locator("#ns-apply").click()
+              with page.expect_navigation(wait_until="load",timeout=30000):
+                  page.locator("#ns-apply").click()
+              page.wait_for_function("document.querySelector('#assistant-status').textContent.includes('Browser agent loaded')",timeout=20000)
               page.locator("#ns-input").wait_for(state="visible",timeout=15000)
+              assert page.locator("#ns-router").input_value()==PROVIDER+"/v1", "Provider did not persist after actual reload"
+              assert page.locator("#ns-model").input_value()==model, "Model did not persist after actual reload"
+              print("Confirmed applied local provider and model after page reload.")
               page.locator("#ns-input").fill(query)
               start=time.monotonic()
               page.locator("#ns-send").click()
