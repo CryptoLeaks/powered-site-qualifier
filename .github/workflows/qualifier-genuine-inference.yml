@@ -1,0 +1,127 @@
+name: Isolated genuine local-model Qualifier QA
+on:
+  push:
+    branches: ['qa/cognizant-real-model-20261225']
+    paths: ['.github/workflows/qualifier-genuine-inference.yml']
+permissions:
+  contents: read
+jobs:
+  genuine:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 14
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Read-only exact app, install test dependencies
+        run: |
+          set -euo pipefail
+          git diff --exit-code 022bcc9f4e6c68533d40c9fa9e1ba688d1ed113a -- app scripts vendor requirements.txt
+          nproc
+          free -m
+          python -m pip install -r requirements.txt playwright==1.58.0
+          python scripts/unpack_agentic_runtime.py
+          command -v google-chrome
+      - name: Warm genuine local model and check actual browser tools
+        env:
+          OLLAMA_HOST: '127.0.0.1:11434'
+          OLLAMA_ORIGINS: 'http://127.0.0.1:18787'
+          OLLAMA_MODELS: '/tmp/qualifier-ollama-models'
+          OLLAMA_NUM_PARALLEL: '1'
+          OLLAMA_MAX_LOADED_MODELS: '1'
+          XAGENT_REVIEW_COMMIT: '022bcc9f4e6c68533d40c9fa9e1ba688d1ed113a'
+        run: |
+          set -euo pipefail
+          mkdir -p /tmp/q-ollama
+          curl -fL --retry 2 --max-time 240 https://github.com/ollama/ollama/releases/download/v0.11.10/ollama-linux-amd64.tgz -o /tmp/q-ollama/ollama.tgz
+          tar -xzf /tmp/q-ollama/ollama.tgz -C /tmp/q-ollama
+          export PATH="/tmp/q-ollama/bin:$PATH"
+          ollama serve >/tmp/qualifier-ollama.log 2>&1 &
+          opid=$!
+          python -m uvicorn app.main:app --host 127.0.0.1 --port 18787 >/tmp/qualifier-uvicorn.log 2>&1 &
+          spid=$!
+          trap 'kill "$opid" "$spid" 2>/dev/null || true' EXIT
+          for i in $(seq 1 60); do curl -sf http://127.0.0.1:11434/api/version >/dev/null && break; sleep 1; done
+          curl -fsS http://127.0.0.1:11434/api/version
+          curl -fsS http://127.0.0.1:18787/health
+          timeout 240 ollama pull qwen3:1.7b
+          printf 'FROM qwen3:1.7b\nPARAMETER num_ctx 4096\nPARAMETER num_predict 384\nPARAMETER temperature 0\n' >/tmp/QualifierModelfile
+          ollama create qualifier-qwen3:1.7b -f /tmp/QualifierModelfile
+          ollama list
+          python - <<'PY'
+          import json, urllib.request, time
+          base="http://127.0.0.1:11434"
+          start=time.monotonic()
+          req={"model":"qualifier-qwen3:1.7b","messages":[{"role":"user","content":"Use the provided tool to list the public example profiles. /no_think"}],"tools":[{"type":"function","function":{"name":"website_get_public_examples","description":"Read the fictional public site profiles","parameters":{"type":"object","properties":{}}}}],"stream":False,"think":False,"keep_alive":"10m","options":{"num_predict":96,"temperature":0}}
+          a=json.load(urllib.request.urlopen(urllib.request.Request(base+"/api/chat",data=json.dumps(req).encode(),headers={"Content-Type":"application/json"}),timeout=75))
+          calls=[x.get("function",{}).get("name") for x in a.get("message",{}).get("tool_calls",[])]
+          print(json.dumps({"stage":"native-warm-probe","actual_model":a.get("model"),"calls":calls,"elapsed_seconds":round(time.monotonic()-start,2),"done":a.get("done")}))
+          assert a.get("done") and "website_get_public_examples" in calls, "Native tool probe not passed"
+          PY
+          python - <<'PY'
+          import json, os, shutil, time
+          from playwright.sync_api import sync_playwright
+          BASE="http://127.0.0.1:18787"
+          PROVIDER="http://127.0.0.1:11434"
+          model="qualifier-qwen3:1.7b"
+          query="Assess the public future-power case. Does the executed interconnection agreement make it ready? /no_think"
+          responses=[]
+          api=[]
+          posts=[]
+          with sync_playwright() as p:
+              browser=p.chromium.launch(executable_path=shutil.which("google-chrome"),headless=True)
+              context=browser.new_context()
+              context.route("**/*", lambda r: r.continue_() if r.request.url.startswith(BASE+"/") or r.request.url.startswith(PROVIDER+"/") else r.abort())
+              page=context.new_page()
+              page.on("response", lambda r: responses.append(r) if r.url==PROVIDER+"/v1/chat/completions" and r.request.method=="POST" else api.append(r) if r.url==BASE+"/v1/qualify" and r.request.method=="POST" else None)
+              page.goto(BASE+"/agentic/")
+              page.wait_for_function("document.querySelector('#assistant-status').textContent.includes('Browser agent loaded')",timeout=20000)
+              page.locator(".ns-settings").evaluate("(e)=>e.open=true")
+              page.locator(".ns-settings-advanced").evaluate("(e)=>e.open=true")
+              page.locator("#ns-key").fill("ollama")
+              page.locator("#ns-router").fill(PROVIDER+"/v1")
+              page.locator("#ns-model").fill(model)
+              page.locator("#ns-apply").click()
+              page.locator("#ns-input").wait_for(state="visible",timeout=15000)
+              page.locator("#ns-input").fill(query)
+              start=time.monotonic()
+              page.locator("#ns-send").click()
+              page.wait_for_function("document.querySelector('.ns-inputbar').dataset.turnActive==='false' && document.querySelectorAll('.ns-msg.user').length>0",timeout=105000)
+              answer=page.locator(".ns-msg.bot").last.inner_text(timeout=10000)
+              calls=[]
+              returned_models=[]
+              codes=[]
+              for response in responses:
+                  codes.append(response.status)
+                  if response.status!=200: continue
+                  chunks={}
+                  for line in response.text().splitlines():
+                      if not line.startswith("data: ") or line=="data: [DONE]": continue
+                      try: packet=json.loads(line[6:])
+                      except ValueError: continue
+                      if packet.get("model"): returned_models.append(packet["model"])
+                      for choice in packet.get("choices",[]):
+                          for tc in choice.get("delta",{}).get("tool_calls",[]):
+                              i=tc.get("index",0); f=tc.get("function",{}); a=chunks.setdefault(i,{"name":"","arguments":""})
+                              a["name"]+=f.get("name",""); a["arguments"]+=f.get("arguments","")
+                  for rec in chunks.values():
+                      try: rec["arguments"]=json.loads(rec["arguments"] or "{}")
+                      except ValueError: rec["arguments"]={}
+                      calls.append(rec)
+              calculator=[]
+              for response in api:
+                  inp=response.request.post_data_json
+                  out=response.json()
+                  calculator.append({"status":response.status,"available_mw":inp.get("available_mw"),"required_mw":inp.get("required_mw"),"classification":out.get("classification"),"mining_score":out.get("bitcoin_mining_readiness",{}).get("score"),"ai_score":out.get("ai_data_center_readiness",{}).get("score")})
+              receipt={"stage":"actual-browser-grounded-turn","exact_app_commit":os.environ["XAGENT_REVIEW_COMMIT"],"model":model,"models_observed":sorted(set(returned_models)),"elapsed_seconds":round(time.monotonic()-start,2),"provider_http":codes,"tool_calls":calls,"calculator_receipts":calculator,"answer":answer[:3000]}
+              print(json.dumps(receipt,ensure_ascii=False))
+              browser.close()
+              assert returned_models and all("qualifier-qwen3" in m for m in returned_models)
+              assert any(c["name"]=="website_get_public_examples" for c in calls) and any(c["name"]=="website_qualify_demo" and c["arguments"].get("id")=="future" for c in calls)
+              assert any(c["status"]==200 and c["available_mw"]==0 and c["required_mw"]==10 and c["classification"]=="NEEDS DEVELOPMENT" for c in calculator)
+              assert "needs development" in answer.lower() and "0" in answer and "10" in answer
+              print("ACTUAL_BROWSER_TOOL_TURN_PASS")
+          PY
