@@ -26,7 +26,7 @@ jobs:
           python -m pip install -r requirements.txt playwright==1.58.0
           python scripts/unpack_agentic_runtime.py
           command -v google-chrome
-      - name: Warm genuine local model and check actual browser tools
+      - name: Isolate final provider hop after real browser tool calls
         env:
           OLLAMA_HOST: '127.0.0.1:11434'
           OLLAMA_ORIGINS: 'http://127.0.0.1:18787'
@@ -63,7 +63,7 @@ jobs:
           assert a.get("done") and "website_get_public_examples" in calls, "Native tool probe not passed"
           PY
           python - <<'PY'
-          import json, os, shutil, time
+          import json, os, shutil, time, urllib.request, signal
           from playwright.sync_api import sync_playwright
           BASE="http://127.0.0.1:18787"
           PROVIDER="http://127.0.0.1:11434"
@@ -72,6 +72,7 @@ jobs:
           responses=[]
           api=[]
           posts=[]
+          final_request={}
           with sync_playwright() as p:
               browser=p.chromium.launch(executable_path=shutil.which("google-chrome"),headless=True)
               context=browser.new_context()
@@ -82,6 +83,10 @@ jobs:
                       r.continue_()
                       return
                   data=r.request.post_data_json
+                  if len([m for m in data.get("messages",[]) if m.get("role")=="tool"]) >= 2:
+                      final_request.update(data)
+                      r.abort()
+                      return
                   data["think"]=False
                   data["max_tokens"]=256
                   r.continue_(post_data=json.dumps(data))
@@ -130,12 +135,65 @@ jobs:
                   calculator.append({"status":response.status,"available_mw":inp.get("available_mw"),"required_mw":inp.get("required_mw"),"classification":out.get("classification"),"mining_score":out.get("bitcoin_mining_readiness",{}).get("score"),"ai_score":out.get("ai_data_center_readiness",{}).get("score")})
               receipt={"stage":"actual-browser-grounded-turn","exact_app_commit":os.environ["XAGENT_REVIEW_COMMIT"],"model":model,"models_observed":sorted(set(returned_models)),"elapsed_seconds":round(time.monotonic()-start,2),"provider_http":codes,"tool_calls":calls,"calculator_receipts":calculator,"answer":answer[:3000]}
               receipt["provider_request_receipts"]=posts
-              receipt["test_transport"]="Local Ollama only; genuine requests with think=false and max_tokens=256; no response replacement."
+              receipt["test_transport"]="First two genuine browser compatibility calls; final browser request intentionally aborted and captured for native replay. No response replacement."
               print(json.dumps(receipt,ensure_ascii=False))
               browser.close()
               assert returned_models and all("qualifier-qwen3" in m for m in returned_models)
-              assert any(c["name"]=="website_get_public_examples" for c in calls) and any(c["name"]=="website_qualify_demo" and c["arguments"].get("id")=="future" for c in calls)
+              captured_calls=[c["function"] for m in final_request.get("messages",[]) if m.get("role")=="assistant" for c in m.get("tool_calls",[])]
+              assert any(c["name"]=="website_get_public_examples" for c in captured_calls)
+              assert any(c["name"]=="website_qualify_demo" and (json.loads(c["arguments"]) if isinstance(c["arguments"],str) else c["arguments"]).get("id")=="future" for c in captured_calls)
               assert any(c["status"]==200 and c["available_mw"]==0 and c["required_mw"]==10 and c["classification"]=="NEEDS DEVELOPMENT" for c in calculator)
-              assert "needs development" in answer.lower() and "0" in answer and "10" in answer
-              print("ACTUAL_BROWSER_TOOL_TURN_PASS")
+              assert final_request, "No actual final provider request captured"
+          # This intentionally aborted the third compatibility request. Replay its
+          # synthetic messages through native Ollama; do not fabricate a browser answer.
+          def native_messages(messages):
+              ids={}
+              result=[]
+              for orig in messages:
+                  role=orig.get("role")
+                  msg={"role":role,"content":orig.get("content") or ""}
+                  if role=="assistant" and orig.get("tool_calls"):
+                      calls=[]
+                      for c in orig["tool_calls"]:
+                          f=c.get("function") or {}
+                          args=f.get("arguments") or {}
+                          if isinstance(args,str): args=json.loads(args)
+                          calls.append({"function":{"name":f["name"],"arguments":args}})
+                          if c.get("id"): ids[c["id"]]=f["name"]
+                      msg["tool_calls"]=calls
+                  if role=="tool":
+                      name=ids.get(orig.get("tool_call_id")) or orig.get("name")
+                      if name: msg["tool_name"]=name
+                  result.append(msg)
+              return result
+          messages=native_messages(final_request["messages"])
+          assert sum(m["role"]=="tool" for m in messages)==2
+          tools=final_request.get("tools") or []
+          req={"model":model,"messages":messages,"tools":tools,"stream":True,"think":False,"keep_alive":"5m","options":{"num_predict":192,"temperature":0}}
+          response_chunks=[]; additional_calls=[]; first=None; done=False
+          start=time.monotonic()
+          def alarm_handler(signum,frame): raise TimeoutError("Native final hop exceeded 80 seconds")
+          signal.signal(signal.SIGALRM,alarm_handler)
+          signal.alarm(80)
+          failure=None
+          try:
+              with urllib.request.urlopen(urllib.request.Request(PROVIDER+"/api/chat",data=json.dumps(req).encode(),headers={"Content-Type":"application/json"}),timeout=75) as resp:
+                  for line in resp:
+                      packet=json.loads(line)
+                      m=packet.get("message") or {}
+                      if m.get("content"):
+                          if first is None: first=round(time.monotonic()-start,2)
+                          response_chunks.append(m["content"])
+                      for c in m.get("tool_calls") or []:
+                          additional_calls.append(c.get("function",{}).get("name"))
+                      if packet.get("done"):
+                          done=True
+                          break
+          except Exception as exc: failure=type(exc).__name__
+          finally: signal.alarm(0)
+          final="".join(response_chunks).strip()
+          native_receipt={"stage":"native-final-hop-only","actual_model":model,"message_count":len(messages),"tool_results":2,"tool_schema_count":len(tools),"first_content_seconds":first,"elapsed_seconds":round(time.monotonic()-start,2),"done":done,"additional_tool_calls":additional_calls,"error_type":failure,"answer":final[:1800],"browser_final":"INTENTIONALLY_ABORTED_FOR_ISOLATION"}
+          print(json.dumps(native_receipt,ensure_ascii=False),flush=True)
+          assert done and not additional_calls and "needs development" in final.lower() and "0" in final and "10" in final, "Native final answer not grounded or incomplete"
+          print("NATIVE_FINAL_HOP_PASS — NOT a browser end-to-end pass")
           PY
