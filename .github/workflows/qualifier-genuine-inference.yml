@@ -47,6 +47,11 @@ jobs:
           trap 'kill "$opid" "$spid" 2>/dev/null || true' EXIT
           for i in $(seq 1 60); do curl -sf http://127.0.0.1:11434/api/version >/dev/null && break; sleep 1; done
           curl -fsS http://127.0.0.1:11434/api/version
+          for i in $(seq 1 60); do
+            if curl -sf http://127.0.0.1:18787/health >/dev/null; then break; fi
+            if ! kill -0 "$spid" 2>/dev/null; then tail -n 30 /tmp/qualifier-uvicorn.log; exit 1; fi
+            sleep 1
+          done
           curl -fsS http://127.0.0.1:18787/health
           timeout 240 ollama pull qwen3:1.7b
           printf 'FROM qwen3:1.7b\nPARAMETER num_ctx 4096\nPARAMETER num_predict 384\nPARAMETER temperature 0\n' >/tmp/QualifierModelfile
